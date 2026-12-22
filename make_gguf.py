@@ -9,6 +9,7 @@ Usage:
 Needs: git, cmake, a C++ compiler, and `pip install huggingface_hub`.
 """
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -64,6 +65,19 @@ def setup_llama_cpp(workdir):
     return repo, python
 
 
+def fix_tokenizer_config(model_dir):
+    """Newer transformers saves extra_special_tokens as a list; older versions need another key."""
+    path = model_dir / "tokenizer_config.json"
+    config = json.loads(path.read_text(encoding="utf-8"))
+    tokens = config.get("extra_special_tokens")
+    if isinstance(tokens, list):
+        del config["extra_special_tokens"]
+        merged = config.get("additional_special_tokens", []) + tokens
+        config["additional_special_tokens"] = list(dict.fromkeys(merged))
+        path.write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding="utf-8")
+        print("Patched tokenizer_config.json")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -90,6 +104,7 @@ def main():
     if not quantized.exists():
         if not bf16.exists():
             snapshot_download(SOURCE_REPO, local_dir=model_dir)
+            fix_tokenizer_config(model_dir)
             partial = bf16.with_name(bf16.name + ".partial")
             run(python, repo / "convert_hf_to_gguf.py", model_dir,
                 "--outtype", "bf16", "--outfile", partial)
